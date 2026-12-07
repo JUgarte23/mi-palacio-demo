@@ -104,6 +104,14 @@ T = {
         "m_active": "Activos hoy",
         "m_spots": "Cupos hoy",
         "m_occ": "Ocupación",
+        "m_early": "Retiro anticipado",
+        "early_good": "Óptimo (≤5%)",
+        "early_mid": "Regular (6-15%)",
+        "early_high": "Alto (>15%)",
+        "early_exp_title": "📉 Ver detalle de retiros anticipados ({n} de {tot} activos — {pct:.1f}%)",
+        "early_none": "No hay alumnos activos con fecha de término anticipada.",
+        "col_early_end": "Fecha término registrada",
+        "col_nat_grad": "Egreso natural (5 años)",
         "reset_btn": "🔄 Reiniciar Demo",
         "tabs": [
             "🔎 Evaluar Solicitud",
@@ -227,6 +235,14 @@ T = {
         "m_active": "Active today",
         "m_spots": "Open spots",
         "m_occ": "Occupancy",
+        "m_early": "Early withdrawal",
+        "early_good": "Good (≤5%)",
+        "early_mid": "Watch (6-15%)",
+        "early_high": "High (>15%)",
+        "early_exp_title": "📉 View early withdrawals breakdown ({n} of {tot} active — {pct:.1f}%)",
+        "early_none": "No active students have an early withdrawal date.",
+        "col_early_end": "Recorded end date",
+        "col_nat_grad": "Natural graduation (age 5)",
         "reset_btn": "🔄 Reset Demo",
         "tabs": [
             "🔎 Evaluate Request",
@@ -363,6 +379,18 @@ def sumar_5_anos(d):
         return d.replace(year=d.year + 5)
     except ValueError:
         return d.replace(year=d.year + 5, day=28)
+
+def calcular_retiros_anticipados(df):
+    """Retorna (df_retiros_anticipados, total_activos, tasa_pct)."""
+    if df.empty:
+        return pd.DataFrame(), 0, 0.0
+    activos = df[df["Estado"] == "Activo"].copy()
+    if activos.empty:
+        return pd.DataFrame(), 0, 0.0
+    activos["Egreso_Natural"] = activos["Fecha_Nacimiento"].apply(sumar_5_anos)
+    retiros = activos[activos["Fecha_Termino"] < activos["Egreso_Natural"]].copy()
+    tasa = (len(retiros) / len(activos)) * 100
+    return retiros, len(activos), tasa
 
 def crear_datos_demo():
     hoy = date.today()
@@ -624,7 +652,6 @@ def redactar_correo(tipo, f_ing, f_term, mail_lang, mejor_ventana=None):
             f"Saludos cordiales,\nEquipo Mi Palacio Day Care"
         )
 
-    # Lista de espera
     if mail_lang == "EN":
         return (
             f"Subject: Waitlist Information — Mi Palacio Day Care\n\n"
@@ -649,8 +676,8 @@ if "df_demo" not in st.session_state:
 
 df = st.session_state.df_demo
 
-# --- ENCABEZADO CON SELECTOR DE IDIOMA ---
-col_tit, col_kpi, col_ctrl = st.columns([2.3, 2.1, 1.3], vertical_alignment="center")
+# --- ENCABEZADO CON SELECTOR DE IDIOMA Y 4 KPIs ---
+col_tit, col_kpi, col_ctrl = st.columns([2.1, 2.7, 1.1], vertical_alignment="center")
 
 with col_ctrl:
     lang_choice = st.radio(
@@ -668,16 +695,30 @@ with col_tit:
     st.title("🧸 Mi Palacio Day Care")
     st.caption(T[lang]["subtitle"])
 
+df_retiros, total_activos_base, tasa_retiro = calcular_retiros_anticipados(df)
+
 with col_kpi:
     hoy = date.today()
     grupos_hoy = df.apply(lambda r: evaluar_grupo_key(r, hoy), axis=1) if not df.empty else pd.Series(dtype=str)
     activos_hoy = grupos_hoy.isin(GROUP_KEYS).sum() if not df.empty else 0
     cap_total = CAPACIDAD_MAX * len(GROUP_KEYS)
     occ_hoy = (activos_hoy / cap_total * 100) if cap_total > 0 else 0
-    k1, k2, k3 = st.columns(3)
+
+    if tasa_retiro <= 5:
+        retiro_label = T[lang]["early_good"]
+        retiro_color = "normal"
+    elif tasa_retiro <= 15:
+        retiro_label = T[lang]["early_mid"]
+        retiro_color = "off"
+    else:
+        retiro_label = T[lang]["early_high"]
+        retiro_color = "inverse"
+
+    k1, k2, k3, k4 = st.columns(4)
     k1.metric(T[lang]["m_active"], f"{activos_hoy}/{cap_total}")
     k2.metric(T[lang]["m_spots"], f"{cap_total - activos_hoy}")
     k3.metric(T[lang]["m_occ"], f"{occ_hoy:.0f}%")
+    k4.metric(T[lang]["m_early"], f"{tasa_retiro:.1f}%", delta=retiro_label, delta_color=retiro_color)
 
 # --- PESTAÑAS ---
 tab_eval, tab_timeline, tab_diario, tab_alumnos, tab_datos = st.tabs(T[lang]["tabs"])
@@ -803,7 +844,6 @@ with tab_eval:
                 tipo_correo = "ESPERA"
                 mejor_ventana = None
 
-        # --- CORREO SUGERIDO CON SELECTOR INDEPENDIENTE ES / EN ---
         st.divider()
         cm1, cm2 = st.columns([2.5, 1.2], vertical_alignment="center")
         with cm1:
@@ -941,6 +981,23 @@ with tab_timeline:
                 st.dataframe(sobrecupos[[T[lang]["col_month"], T[lang]["col_course"], T[lang]["col_active_kids"]]], hide_index=True, use_container_width=True)
         else:
             st.info(T[lang]["ok_over"])
+
+    # --- DETALLE DE RETIROS ANTICIPADOS ---
+    with st.expander(T[lang]["early_exp_title"].format(n=len(df_retiros), tot=total_activos_base, pct=tasa_retiro)):
+        if df_retiros.empty:
+            st.caption(T[lang]["early_none"])
+        else:
+            tabla_ret = pd.DataFrame([
+                {
+                    T[lang]["col_name"]: r["Nombre"],
+                    T[lang]["col_course"]: nombre_grupo(evaluar_grupo_key(r, hoy), lang),
+                    T[lang]["col_early_end"]: fmt_fecha_corta(r["Fecha_Termino"], lang),
+                    T[lang]["col_nat_grad"]: fmt_fecha_corta(r["Egreso_Natural"], lang),
+                    T[lang]["col_notes"]: r["Notas"]
+                }
+                for _, r in df_retiros.iterrows()
+            ])
+            st.dataframe(tabla_ret, hide_index=True, use_container_width=True)
 
 # ==============================================================================
 # PESTAÑA 3: DETALLE POR FECHA
