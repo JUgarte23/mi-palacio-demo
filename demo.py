@@ -75,9 +75,16 @@ MESES_ES = {
     1: "Ene", 2: "Feb", 3: "Mar", 4: "Abr", 5: "May", 6: "Jun",
     7: "Jul", 8: "Ago", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dic"
 }
+MESES_LARGO = {
+    1: "enero", 2: "febrero", 3: "marzo", 4: "abril", 5: "mayo", 6: "junio",
+    7: "julio", 8: "agosto", 9: "septiembre", 10: "octubre", 11: "noviembre", 12: "diciembre"
+}
 COLUMNAS_BASE = ["ID", "Nombre", "Fecha_Nacimiento", "Fecha_Ingreso", "Fecha_Termino", "Estado", "Notas"]
 
 # --- FUNCIONES DE UTILIDAD ---
+def fmt_fecha(d):
+    return f"{d.day} de {MESES_LARGO[d.month]} de {d.year}"
+
 def sumar_5_anos(d):
     if pd.isna(d):
         return date.today()
@@ -88,7 +95,6 @@ def sumar_5_anos(d):
 
 def crear_datos_demo():
     hoy = date.today()
-    # (Nombre, dias_de_vida_hoy, dias_offset_ingreso, retiro_anticipado_dias, Estado, Notas)
     alumnos_raw = [
         # --- ABEJAS (0-1 años): 5 activos hoy + 2 ingresos futuros ---
         ("Mateo Rojas", 95, -30, None, "Activo", "Lactancia materna"),
@@ -99,7 +105,7 @@ def crear_datos_demo():
         ("Emilia Fuentes", 110, 60, None, "Activo", "Ingreso futuro confirmado"),
         ("Gael Navarro", 70, 120, None, "Activo", "Ingreso futuro reservado"),
 
-        # --- CABALLITOS (1-2 años): 8 activos hoy (LLENO -> generará sobrecupo cuando suban de Abejas) ---
+        # --- CABALLITOS (1-2 años): 8 activos hoy (LLENO) ---
         ("Emma Díaz", 390, -180, None, "Activo", "Alergia a frutos secos"),
         ("Benjamín Soto", 430, -200, None, "Activo", ""),
         ("Isabella Vera", 470, -210, None, "Activo", ""),
@@ -109,7 +115,7 @@ def crear_datos_demo():
         ("Mía Contreras", 640, -320, None, "Activo", ""),
         ("Bruno Paredes", 695, -350, None, "Activo", "Pasa a Delfines pronto"),
 
-        # --- DELFINES (2-3 años): 6 activos hoy (POCOS CUPOS LIBRES) ---
+        # --- DELFINES (2-3 años): 6 activos hoy ---
         ("Martín Lagos", 760, -400, None, "Activo", ""),
         ("Antonia Castro", 820, -420, None, "Activo", ""),
         ("Joaquín Reyes", 880, -450, None, "Activo", "Retiro anticipado por cambio de ciudad"),
@@ -117,7 +123,7 @@ def crear_datos_demo():
         ("Santiago Ortiz", 990, -500, None, "Activo", ""),
         ("Renata Campos", 1040, -520, None, "Activo", "Pasa a Pollitos en ~2 meses"),
 
-        # --- POLLITOS (3-5 años): 6 activos hoy (varios egresan pronto -> baja a Intermedio/Crítico) ---
+        # --- POLLITOS (3-5 años): 6 activos hoy ---
         ("Catalina Mora", 1180, -600, None, "Activo", ""),
         ("Vicente Tapia", 1320, -650, None, "Activo", ""),
         ("Julieta Bravo", 1490, -700, None, "Activo", ""),
@@ -191,15 +197,8 @@ def calcular_edad_meses(fecha_nac, fecha_eval):
         meses -= 1
     return meses
 
-def evaluar_grupo(row, fecha_eval):
-    if row["Estado"] != "Activo":
-        return "Inactivo"
-    if row["Fecha_Ingreso"] > fecha_eval:
-        return "Ingreso futuro"
-    if row["Fecha_Termino"] < fecha_eval:
-        return "Egresado / Retirado"
-
-    meses = calcular_edad_meses(row["Fecha_Nacimiento"], fecha_eval)
+def grupo_por_edad(fecha_nac, fecha_eval):
+    meses = calcular_edad_meses(fecha_nac, fecha_eval)
     if meses < 0:
         return "Aún no nace"
     elif 0 <= meses < 12:
@@ -212,6 +211,15 @@ def evaluar_grupo(row, fecha_eval):
         return GRUPOS[3]
     else:
         return "Egresado / Retirado"
+
+def evaluar_grupo(row, fecha_eval):
+    if row["Estado"] != "Activo":
+        return "Inactivo"
+    if row["Fecha_Ingreso"] > fecha_eval:
+        return "Ingreso futuro"
+    if row["Fecha_Termino"] < fecha_eval:
+        return "Egresado / Retirado"
+    return grupo_por_edad(row["Fecha_Nacimiento"], fecha_eval)
 
 def clasificar_ocupacion(ocupados):
     if ocupados > CAPACIDAD_MAX:
@@ -230,6 +238,66 @@ def exportar_a_excel_bytes(df):
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         df.to_excel(writer, index=False, sheet_name="Base_Alumnos")
     return output.getvalue()
+
+def evaluar_solicitud_rango(df, f_nac, f_ing, f_term):
+    """Evalúa día a día la disponibilidad para un postulante entre f_ing y f_term."""
+    activos = [
+        (r["Fecha_Nacimiento"], r["Fecha_Ingreso"], r["Fecha_Termino"])
+        for _, r in df.iterrows()
+        if r["Estado"] == "Activo"
+    ]
+
+    total_dias = (f_term - f_ing).days + 1
+    dias_info = []
+
+    for i in range(total_dias):
+        d = f_ing + timedelta(days=i)
+        grp_cand = grupo_por_edad(f_nac, d)
+        if grp_cand not in GRUPOS:
+            dias_info.append((d, grp_cand, 0, False))
+            continue
+
+        ocupados = 0
+        for a_nac, a_ing, a_term in activos:
+            if a_ing <= d <= a_term:
+                if grupo_por_edad(a_nac, d) == grp_cand:
+                    ocupados += 1
+
+        disponible = ocupados < CAPACIDAD_MAX
+        dias_info.append((d, grp_cand, ocupados, disponible))
+
+    # Agrupar bloques de recorrido por sala
+    recorrido = []
+    for d, grp, occ, disp in dias_info:
+        if not recorrido or recorrido[-1]["Grupo"] != grp:
+            recorrido.append({"Grupo": grp, "Desde": d, "Hasta": d, "Max_Con_Postulante": occ + 1})
+        else:
+            recorrido[-1]["Hasta"] = d
+            if occ + 1 > recorrido[-1]["Max_Con_Postulante"]:
+                recorrido[-1]["Max_Con_Postulante"] = occ + 1
+
+    # Agrupar bloques de conflicto (sin cupo)
+    conflictos = []
+    for d, grp, occ, disp in dias_info:
+        if not disp:
+            if not conflictos or conflictos[-1]["Grupo"] != grp or (d - conflictos[-1]["Hasta"]).days > 1:
+                conflictos.append({"Grupo": grp, "Desde": d, "Hasta": d, "Max_Ocupados": occ})
+            else:
+                conflictos[-1]["Hasta"] = d
+                if occ > conflictos[-1]["Max_Ocupados"]:
+                    conflictos[-1]["Max_Ocupados"] = occ
+
+    # Agrupar ventanas disponibles dentro del rango
+    ventanas_disp = []
+    for d, grp, occ, disp in dias_info:
+        if disp:
+            if not ventanas_disp or (d - ventanas_disp[-1]["Hasta"]).days > 1:
+                ventanas_disp.append({"Desde": d, "Hasta": d, "Dias": 1})
+            else:
+                ventanas_disp[-1]["Hasta"] = d
+                ventanas_disp[-1]["Dias"] += 1
+
+    return recorrido, conflictos, ventanas_disp
 
 # --- INICIALIZACIÓN DE DATOS DEMO EN MEMORIA ---
 if "df_demo" not in st.session_state:
@@ -260,7 +328,8 @@ with col_reset:
         st.rerun()
 
 # --- PESTAÑAS ---
-tab_timeline, tab_diario, tab_alumnos, tab_datos = st.tabs([
+tab_eval, tab_timeline, tab_diario, tab_alumnos, tab_datos = st.tabs([
+    "🔎 Evaluar Solicitud",
     "📅 Línea de Tiempo de Cupos",
     "🏫 Detalle por Fecha",
     "👥 Gestionar Alumnos",
@@ -268,7 +337,126 @@ tab_timeline, tab_diario, tab_alumnos, tab_datos = st.tabs([
 ])
 
 # ==============================================================================
-# PESTAÑA 1: LÍNEA DE TIEMPO VISUAL
+# PESTAÑA 1: EVALUAR SOLICITUD (VEREDICTO SÍ / NO + ALTERNATIVAS)
+# ==============================================================================
+with tab_eval:
+    st.subheader("Simulador rápido de admisión")
+    st.caption("Ingresa los datos del postulante para saber de inmediato si puedes aceptar la solicitud o qué fechas alternativas ofrecer.")
+
+    c1, c2, c3, c4 = st.columns([1.2, 1.2, 1.2, 1.2])
+    with c1:
+        ev_fnac = st.date_input("Fecha de nacimiento del niño:", value=date.today() - timedelta(days=450), min_value=date(2018, 1, 1), key="ev_fnac")
+    with c2:
+        ev_fing = st.date_input("Fecha de ingreso solicitada:", value=date.today() + timedelta(days=15), key="ev_fing")
+    with c3:
+        ev_auto5 = st.checkbox("Hasta cumplir 5 años", value=False, key="ev_auto5")
+        ev_fterm_default = sumar_5_anos(ev_fnac) if ev_auto5 else (date.today() + timedelta(days=270))
+        ev_fterm = st.date_input("Fecha de término:", value=ev_fterm_default, disabled=ev_auto5, key="ev_fterm")
+        if ev_auto5:
+            ev_fterm = sumar_5_anos(ev_fnac)
+    with c4:
+        st.write("")
+        st.write("")
+        st.info(f"Edad al ingresar:\n**{calcular_edad_meses(ev_fnac, ev_fing)} meses** ({grupo_por_edad(ev_fnac, ev_fing)})")
+
+    if ev_fterm < ev_fing:
+        st.error("La fecha de término debe ser igual o posterior a la fecha de ingreso.")
+    else:
+        recorrido, conflictos, ventanas_disp = evaluar_solicitud_rango(df, ev_fnac, ev_fing, ev_fterm)
+
+        st.divider()
+
+        if not conflictos:
+            # --- VEREDICTO: SÍ ---
+            st.success(f"### 🟢 SÍ, SE PUEDE ACEPTAR LA SOLICITUD\nHay cupo disponible de forma continua desde el **{fmt_fecha(ev_fing)}** hasta el **{fmt_fecha(ev_fterm)}** sin generar sobrecupo en ninguna sala.")
+
+            st.markdown("**Recorrido proyectado del alumno por curso:**")
+            df_rec = pd.DataFrame([
+                {
+                    "Curso": r["Grupo"],
+                    "Desde": r["Desde"].strftime("%d/%m/%Y"),
+                    "Hasta": r["Hasta"].strftime("%d/%m/%Y"),
+                    "Ocupación máxima (con este niño)": f"{r['Max_Con_Postulante']}/{CAPACIDAD_MAX}"
+                }
+                for r in recorrido
+            ])
+            st.dataframe(df_rec, hide_index=True, use_container_width=True)
+
+            with st.expander("➕ Matricular a este alumno directamente con estas fechas"):
+                with st.form("form_matricula_rapida", clear_on_submit=True):
+                    r_nom = st.text_input("Nombre completo del alumno *")
+                    r_notas = st.text_input("Notas (opcional)")
+                    if st.form_submit_button("Confirmar matrícula", type="primary"):
+                        if not r_nom.strip():
+                            st.error("Ingresa el nombre del alumno.")
+                        else:
+                            nuevo_id = int(df["ID"].max()) + 1 if not df.empty else 1
+                            nuevo_reg = pd.DataFrame([{
+                                "ID": nuevo_id, "Nombre": r_nom.strip(),
+                                "Fecha_Nacimiento": ev_fnac, "Fecha_Ingreso": ev_fing,
+                                "Fecha_Termino": ev_fterm, "Estado": "Activo", "Notas": r_notas.strip()
+                            }])
+                            st.session_state.df_demo = pd.concat([df, nuevo_reg], ignore_index=True)
+                            st.success(f"✅ {r_nom.strip()} matriculado correctamente.")
+                            st.rerun()
+        else:
+            # --- VEREDICTO: NO + ALTERNATIVAS ---
+            st.error(f"### 🔴 NO HAY CUPO PARA EL RANGO COMPLETO\nLa solicitud del **{fmt_fecha(ev_fing)}** al **{fmt_fecha(ev_fterm)}** genera sobrecupo o fuera de rango en los siguientes períodos:")
+
+            df_conf = pd.DataFrame([
+                {
+                    "Curso con tope": c["Grupo"],
+                    "Desde": c["Desde"].strftime("%d/%m/%Y"),
+                    "Hasta": c["Hasta"].strftime("%d/%m/%Y"),
+                    "Días de conflicto": (c["Hasta"] - c["Desde"]).days + 1,
+                    "Situación": "Fuera de edad" if c["Grupo"] not in GRUPOS else f"Sala llena ({c['Max_Ocupados']}/{CAPACIDAD_MAX})"
+                }
+                for c in conflictos
+            ])
+            st.dataframe(df_conf, hide_index=True, use_container_width=True)
+
+            st.subheader("💡 Alternativas de disponibilidad encontradas")
+            ventanas_utiles = [v for v in ventanas_disp if v["Dias"] >= 15]
+
+            if ventanas_utiles:
+                mejor = max(ventanas_utiles, key=lambda x: x["Dias"])
+                st.warning(
+                    f"**Opción recomendada:** No hay cupo para el rango completo solicitado, pero **sí hay disponibilidad continua desde el {fmt_fecha(mejor['Desde'])} hasta el {fmt_fecha(mejor['Hasta'])}** ({mejor['Dias']} días)."
+                )
+
+                if len(ventanas_utiles) > 1:
+                    with st.expander("Ver todas las ventanas disponibles dentro del rango"):
+                        df_vent = pd.DataFrame([
+                            {
+                                "Disponible desde": v["Desde"].strftime("%d/%m/%Y"),
+                                "Hasta": v["Hasta"].strftime("%d/%m/%Y"),
+                                "Duración (días)": v["Dias"]
+                            }
+                            for v in ventanas_utiles
+                        ])
+                        st.dataframe(df_vent, hide_index=True, use_container_width=True)
+
+                mensaje_familia = (
+                    f"Hola, gracias por escribirnos a Mi Palacio Day Care. "
+                    f"Revisamos nuestra disponibilidad para el período solicitado (del {fmt_fecha(ev_fing)} al {fmt_fecha(ev_fterm)}) "
+                    f"y lamentablemente no contamos con cupo para el rango completo debido a que la sala correspondiente se encuentra llena al inicio.\n\n"
+                    f"Sin embargo, sí tenemos disponibilidad continua para recibirlos desde el {fmt_fecha(mejor['Desde'])} hasta el {fmt_fecha(mejor['Hasta'])}. "
+                    f"Avísennos si les acomoda esta alternativa para reservar el cupo o si prefieren quedar en lista de espera."
+                )
+            else:
+                st.info("No se encontraron ventanas continuas de al menos 15 días dentro del rango solicitado. Prueba extendiendo la fecha de término o consultando la pestaña **Línea de Tiempo de Cupos**.")
+                mensaje_familia = (
+                    f"Hola, gracias por escribirnos a Mi Palacio Day Care. "
+                    f"Revisamos nuestra disponibilidad para el período del {fmt_fecha(ev_fing)} al {fmt_fecha(ev_fterm)} "
+                    f"y por el momento la sala correspondiente a su edad se encuentra completa. "
+                    f"Si desean, podemos anotarlos en nuestra lista de espera para avisarles apenas se libere un cupo."
+                )
+
+            st.markdown("**Mensaje sugerido para responder a la familia (listo para copiar):**")
+            st.code(mensaje_familia, language=None)
+
+# ==============================================================================
+# PESTAÑA 2: LÍNEA DE TIEMPO VISUAL
 # ==============================================================================
 with tab_timeline:
     c_ctrl1, c_ctrl2, c_ctrl3 = st.columns([1.2, 1.2, 2])
@@ -339,11 +527,11 @@ with tab_timeline:
         hover_matrix.append(fila_hover)
 
     colorscale = [
-        [0.0, "#E74C3C"], [0.2, "#E74C3C"],  # 0: Crítico (muy vacío) - Rojo
-        [0.2, "#E67E22"], [0.4, "#E67E22"],  # 1: Intermedio - Naranjo
-        [0.4, "#D4AC0D"], [0.6, "#D4AC0D"],  # 2: Pocos cupos libres - Amarillo
-        [0.6, "#27AE60"], [0.8, "#27AE60"],  # 3: Óptimo / Lleno - Verde
-        [0.8, "#E74C3C"], [1.0, "#E74C3C"],  # 4: Crítico (sobrecupo) - Rojo
+        [0.0, "#E74C3C"], [0.2, "#E74C3C"],
+        [0.2, "#E67E22"], [0.4, "#E67E22"],
+        [0.4, "#D4AC0D"], [0.6, "#D4AC0D"],
+        [0.6, "#27AE60"], [0.8, "#27AE60"],
+        [0.8, "#E74C3C"], [1.0, "#E74C3C"],
     ]
 
     fig = go.Figure(data=go.Heatmap(
@@ -384,7 +572,7 @@ with tab_timeline:
             st.info("👍 Sin sobrecupos proyectados.")
 
 # ==============================================================================
-# PESTAÑA 2: DETALLE POR FECHA
+# PESTAÑA 3: DETALLE POR FECHA
 # ==============================================================================
 with tab_diario:
     col_f, _ = st.columns([1.2, 3])
@@ -426,7 +614,7 @@ with tab_diario:
                     st.caption("Sala vacía en esta fecha.")
 
 # ==============================================================================
-# PESTAÑA 3: GESTIONAR ALUMNOS
+# PESTAÑA 4: GESTIONAR ALUMNOS
 # ==============================================================================
 with tab_alumnos:
     col_add, col_edit = st.columns([1, 1.2], gap="large")
@@ -498,7 +686,7 @@ with tab_alumnos:
     st.dataframe(df, use_container_width=True, hide_index=True)
 
 # ==============================================================================
-# PESTAÑA 4: CARGAR / EXPORTAR BASE
+# PESTAÑA 5: CARGAR / EXPORTAR BASE
 # ==============================================================================
 with tab_datos:
     col_up, col_down = st.columns([1.3, 1], gap="large")
