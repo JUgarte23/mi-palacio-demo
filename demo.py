@@ -1,8 +1,9 @@
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import io
+import re
 
 # --- CONFIGURACIÓN DE PÁGINA Y ESTILOS ---
 st.set_page_config(
@@ -64,10 +65,29 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# --- CONSTANTES Y TRADUCCIONES ---
+# --- CONSTANTES Y CONFIGURACIÓN ---
+DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/1eYvb_o49vtgWnKQkC9sXxKqVsr1XumxI9q_JcOVYmZU/edit?resourcekey=&gid=1437495001#gid=1437495001"
 CAPACIDAD_MAX = 8
 GROUP_KEYS = ["G1", "G2", "G3", "G4"]
 COLUMNAS_BASE = ["ID", "Nombre", "Fecha_Nacimiento", "Fecha_Ingreso", "Fecha_Termino", "Estado", "Notas"]
+REQ_STATES = ["Abierta", "En revisión", "Lista de espera", "Aceptada", "Cerrada"]
+
+REQ_STATE_LABELS = {
+    "ES": {
+        "Abierta": "🟡 Abierta",
+        "En revisión": "🔵 En revisión",
+        "Lista de espera": "🟠 Lista de espera",
+        "Aceptada": "🟢 Aceptada",
+        "Cerrada": "⚪ Cerrada",
+    },
+    "EN": {
+        "Abierta": "🟡 Open",
+        "En revisión": "🔵 In review",
+        "Lista de espera": "🟠 Waitlist",
+        "Aceptada": "🟢 Accepted",
+        "Cerrada": "⚪ Closed",
+    }
+}
 
 GROUP_LABELS = {
     "ES": {
@@ -100,7 +120,7 @@ MESES_LARGO = {
 
 T = {
     "ES": {
-        "subtitle": "MODO DEMO — Datos simulados precargados para pruebas interactivas",
+        "subtitle": "MODO DEMO — Datos simulados + Bandeja conectada a Google Sheets",
         "m_active": "Activos hoy",
         "m_spots": "Cupos hoy",
         "m_occ": "Ocupación",
@@ -114,12 +134,42 @@ T = {
         "col_nat_grad": "Egreso natural (5 años)",
         "reset_btn": "🔄 Reiniciar Demo",
         "tabs": [
+            "📥 Manejo de Solicitudes",
             "🔎 Evaluar Solicitud",
             "📅 Línea de Tiempo de Cupos",
             "🏫 Detalle por Fecha",
             "👥 Gestionar Alumnos",
             "📂 Cargar / Exportar Base"
         ],
+        # --- Bandeja de Solicitudes ---
+        "req_title": "Bandeja de solicitudes (Google Forms)",
+        "req_refresh": "🔄 Actualizar desde Google Sheets",
+        "req_config": "⚙️ Configurar enlace y columnas del Google Form",
+        "req_sheet_url": "Enlace del Google Sheet de respuestas:",
+        "req_load_err": "No se pudo leer el Google Sheet automáticamente. Verifica que esté compartido como **'Cualquier persona con el enlace (Lector)'**. Mientras tanto, se muestran solicitudes de prueba para que puedas probar el flujo.",
+        "req_loaded_ok": "Conectado a Google Sheets ({n} solicitudes encontradas).",
+        "req_filter_label": "Filtrar por estado:",
+        "req_filter_opts": ["Todas", "Abiertas (pendientes)", "Lista de espera", "Aceptadas", "Cerradas"],
+        "req_m_total": "Total solicitudes",
+        "req_m_open": "Abiertas",
+        "req_m_wait": "Lista de espera",
+        "req_m_avg_time": "Espera promedio (abiertas)",
+        "req_click_hint": "👆 Haz clic en una fila de la tabla para ver el detalle completo, evaluar choques de cupo y generar la respuesta.",
+        "req_col_id": "#",
+        "req_col_arrived": "Fecha de llegada",
+        "req_col_child": "Postulante",
+        "req_col_start": "Ingreso solicitado",
+        "req_col_resp_time": "Tiempo respuesta / espera",
+        "req_col_status": "Estado",
+        "req_detail_title": "Detalle de la solicitud seleccionada",
+        "req_change_status": "Cambiar estado:",
+        "req_save_status": "💾 Actualizar estado",
+        "req_status_saved": "Estado actualizado.",
+        "req_enroll_btn": "➕ Aceptar y matricular alumno",
+        "req_missing_dates": "No se detectaron fechas válidas de nacimiento o ingreso en esta fila. Ajústalas abajo para simular disponibilidad:",
+        "req_raw_data": "Ver todas las respuestas originales del formulario",
+        "req_note_session": "Nota: En modo lectura por link (Opción 1), los cambios de estado se guardan durante tu sesión actual.",
+        # --- Evaluador ---
         "ev_title": "Simulador rápido de admisión",
         "ev_caption": "Ingresa los datos del postulante para saber de inmediato si puedes aceptar la solicitud o qué fechas alternativas ofrecer.",
         "ev_dob": "Fecha de nacimiento del niño:",
@@ -156,6 +206,7 @@ T = {
         "ev_no_windows": "No se encontraron ventanas continuas de al menos 15 días dentro del rango solicitado. Prueba extendiendo la fecha de término o revisando la pestaña **Línea de Tiempo de Cupos**.",
         "email_header": "✉️ Correo sugerido para responder a la familia",
         "email_lang_label": "Idioma del correo:",
+        # --- Timeline & otros ---
         "tl_start": "Iniciar proyección desde:",
         "tl_horizon": "Meses a proyectar:",
         "tl_text_mode": "Texto dentro de cada celda:",
@@ -231,7 +282,7 @@ T = {
         "down_csv": "📥 Descargar base demo (CSV)"
     },
     "EN": {
-        "subtitle": "DEMO MODE — Preloaded sample data for interactive testing",
+        "subtitle": "DEMO MODE — Sample data + Google Sheets Request Inbox",
         "m_active": "Active today",
         "m_spots": "Open spots",
         "m_occ": "Occupancy",
@@ -245,12 +296,42 @@ T = {
         "col_nat_grad": "Natural graduation (age 5)",
         "reset_btn": "🔄 Reset Demo",
         "tabs": [
+            "📥 Admission Requests",
             "🔎 Evaluate Request",
             "📅 Availability Timeline",
             "🏫 Daily Snapshot",
             "👥 Manage Students",
             "📂 Import / Export Data"
         ],
+        # --- Requests Inbox ---
+        "req_title": "Admission Requests Inbox (Google Forms)",
+        "req_refresh": "🔄 Refresh from Google Sheets",
+        "req_config": "⚙️ Configure Google Sheet link & form columns",
+        "req_sheet_url": "Responses Google Sheet URL:",
+        "req_load_err": "Could not read the Google Sheet automatically. Make sure sharing is set to **'Anyone with the link (Viewer)'**. Sample requests are loaded below so you can test the workflow.",
+        "req_loaded_ok": "Connected to Google Sheets ({n} requests found).",
+        "req_filter_label": "Filter by status:",
+        "req_filter_opts": ["All", "Open (pending)", "Waitlist", "Accepted", "Closed"],
+        "req_m_total": "Total requests",
+        "req_m_open": "Open",
+        "req_m_wait": "Waitlist",
+        "req_m_avg_time": "Avg wait time (open)",
+        "req_click_hint": "👆 Click any row in the table to view details, check classroom conflicts, and generate a suggested reply.",
+        "req_col_id": "#",
+        "req_col_arrived": "Received date",
+        "req_col_child": "Applicant",
+        "req_col_start": "Requested start",
+        "req_col_resp_time": "Response / wait time",
+        "req_col_status": "Status",
+        "req_detail_title": "Selected Request Details",
+        "req_change_status": "Update status:",
+        "req_save_status": "💾 Save status",
+        "req_status_saved": "Status updated.",
+        "req_enroll_btn": "➕ Accept & enroll student",
+        "req_missing_dates": "Could not detect valid birth or start dates in this row. Adjust them below to run the availability check:",
+        "req_raw_data": "View all original form responses",
+        "req_note_session": "Note: In link read-only mode (Option 1), status updates persist during your current session.",
+        # --- Evaluator ---
         "ev_title": "Quick Admission Evaluator",
         "ev_caption": "Enter the child's details to immediately see if you can accept the request or which alternative dates to offer.",
         "ev_dob": "Child's date of birth:",
@@ -287,6 +368,7 @@ T = {
         "ev_no_windows": "No continuous windows of at least 15 days were found within this range. Try extending the end date or checking the **Availability Timeline** tab.",
         "email_header": "✉️ Suggested email reply for the family",
         "email_lang_label": "Email language:",
+        # --- Timeline & others ---
         "tl_start": "Start projection from:",
         "tl_horizon": "Months to project:",
         "tl_text_mode": "Cell display:",
@@ -370,7 +452,22 @@ def fmt_fecha_larga(d, lang):
     return f"{d.day} de {MESES_LARGO['ES'][d.month]} de {d.year}"
 
 def fmt_fecha_corta(d, lang):
+    if pd.isna(d) or d is None:
+        return "—"
     return d.strftime("%m/%d/%Y") if lang == "EN" else d.strftime("%d/%m/%Y")
+
+def fmt_duracion(delta_seg):
+    if delta_seg is None or delta_seg < 0:
+        return "—"
+    total_min = int(delta_seg // 60)
+    dias = total_min // (60 * 24)
+    horas = (total_min % (60 * 24)) // 60
+    mins = total_min % 60
+    if dias > 0:
+        return f"{dias}d {horas}h"
+    if horas > 0:
+        return f"{horas}h {mins}m"
+    return f"{mins}m"
 
 def sumar_5_anos(d):
     if pd.isna(d):
@@ -380,8 +477,86 @@ def sumar_5_anos(d):
     except ValueError:
         return d.replace(year=d.year + 5, day=28)
 
+def parse_fecha_segura(val):
+    if pd.isna(val) or str(val).strip() == "":
+        return None
+    ts = pd.to_datetime(val, errors="coerce")
+    if pd.isna(ts):
+        ts = pd.to_datetime(val, errors="coerce", dayfirst=True)
+    return ts.date() if not pd.isna(ts) else None
+
+def parse_timestamp_seguro(val):
+    if pd.isna(val) or str(val).strip() == "":
+        return None
+    ts = pd.to_datetime(val, errors="coerce")
+    if pd.isna(ts):
+        ts = pd.to_datetime(val, errors="coerce", dayfirst=True)
+    return ts.to_pydatetime() if not pd.isna(ts) else None
+
+def sheet_url_a_csv(url):
+    m_id = re.search(r"/spreadsheets/d/([a-zA-Z0-9-_]+)", url)
+    if not m_id:
+        return None
+    sheet_id = m_id.group(1)
+    m_gid = re.search(r"gid=([0-9]+)", url)
+    gid = m_gid.group(1) if m_gid else "0"
+    return f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=csv&gid={gid}"
+
+@st.cache_data(ttl=60, show_spinner=False)
+def cargar_google_sheet_csv(url):
+    csv_url = sheet_url_a_csv(url)
+    if not csv_url:
+        raise ValueError("URL de Google Sheets inválida.")
+    df_raw = pd.read_csv(csv_url)
+    return df_raw
+
+def detectar_columna(cols, keywords, excluir=None):
+    excluir = excluir or []
+    for kw in keywords:
+        for c in cols:
+            if c in excluir:
+                continue
+            if kw in str(c).lower():
+                return c
+    return None
+
+def crear_solicitudes_ejemplo():
+    ahora = datetime.now()
+    hoy = date.today()
+    return pd.DataFrame([
+        {
+            "Marca temporal": (ahora - timedelta(days=3, hours=4)).strftime("%Y-%m-%d %H:%M:%S"),
+            "Nombre del niño": "Oliver Smith",
+            "Fecha de nacimiento": (hoy - timedelta(days=460)).strftime("%Y-%m-%d"),
+            "Fecha de ingreso deseada": (hoy + timedelta(days=15)).strftime("%Y-%m-%d"),
+            "Fecha de término": (hoy + timedelta(days=270)).strftime("%Y-%m-%d"),
+            "Nombre apoderado": "Sarah Smith",
+            "Correo electrónico": "sarah.smith@example.com",
+            "Comentarios": "Full-time preferred"
+        },
+        {
+            "Marca temporal": (ahora - timedelta(days=1, hours=2)).strftime("%Y-%m-%d %H:%M:%S"),
+            "Nombre del niño": "Camila Torres",
+            "Fecha de nacimiento": (hoy - timedelta(days=210)).strftime("%Y-%m-%d"),
+            "Fecha de ingreso deseada": (hoy + timedelta(days=30)).strftime("%Y-%m-%d"),
+            "Fecha de término": "",
+            "Nombre apoderado": "Andrés Torres",
+            "Correo electrónico": "atorres@example.com",
+            "Comentarios": "Bilingual program"
+        },
+        {
+            "Marca temporal": (ahora - timedelta(hours=5)).strftime("%Y-%m-%d %H:%M:%S"),
+            "Nombre del niño": "Leo Johnson",
+            "Fecha de nacimiento": (hoy - timedelta(days=850)).strftime("%Y-%m-%d"),
+            "Fecha de ingreso deseada": (hoy + timedelta(days=20)).strftime("%Y-%m-%d"),
+            "Fecha de término": "",
+            "Nombre apoderado": "Emily Johnson",
+            "Correo electrónico": "emily.j@example.com",
+            "Comentarios": ""
+        }
+    ])
+
 def calcular_retiros_anticipados(df):
-    """Retorna (df_retiros_anticipados, total_activos, tasa_pct)."""
     if df.empty:
         return pd.DataFrame(), 0, 0.0
     activos = df[df["Estado"] == "Activo"].copy()
@@ -395,7 +570,6 @@ def calcular_retiros_anticipados(df):
 def crear_datos_demo():
     hoy = date.today()
     alumnos_raw = [
-        # --- ABEJAS (0-1) ---
         ("Mateo Rojas", 95, -30, None, "Activo", "Lactancia / Breastfeeding"),
         ("Sofía Silva", 160, -60, None, "Activo", ""),
         ("Lucas Pérez", 230, -90, None, "Activo", "Mild dairy allergy"),
@@ -403,8 +577,6 @@ def crear_datos_demo():
         ("Noah Herrera", 340, -140, None, "Activo", "Moves to Caballitos next month"),
         ("Emilia Fuentes", 110, 60, None, "Activo", "Confirmed future start"),
         ("Gael Navarro", 70, 120, None, "Activo", "Reserved future start"),
-
-        # --- CABALLITOS (1-2) ---
         ("Emma Díaz", 390, -180, None, "Activo", "Nut allergy"),
         ("Benjamín Soto", 430, -200, None, "Activo", ""),
         ("Isabella Vera", 470, -210, None, "Activo", ""),
@@ -413,16 +585,12 @@ def crear_datos_demo():
         ("Liam Castillo", 600, -300, None, "Activo", ""),
         ("Mía Contreras", 640, -320, None, "Activo", ""),
         ("Bruno Paredes", 695, -350, None, "Activo", "Moves to Delfines soon"),
-
-        # --- DELFINES (2-3) ---
         ("Martín Lagos", 760, -400, None, "Activo", ""),
         ("Antonia Castro", 820, -420, None, "Activo", ""),
         ("Joaquín Reyes", 880, -450, None, "Activo", "Early withdrawal (relocation)"),
         ("Amparo Vidal", 930, -480, None, "Activo", ""),
         ("Santiago Ortiz", 990, -500, None, "Activo", ""),
         ("Renata Campos", 1040, -520, None, "Activo", "Moves to Pollitos in ~2 mo"),
-
-        # --- POLLITOS (3-5) ---
         ("Catalina Mora", 1180, -600, None, "Activo", ""),
         ("Vicente Tapia", 1320, -650, None, "Activo", ""),
         ("Julieta Bravo", 1490, -700, None, "Activo", ""),
@@ -430,7 +598,6 @@ def crear_datos_demo():
         ("Florencia Peña", 1710, -800, None, "Activo", "Graduates in ~4 mo"),
         ("Diego Araya", 1760, -820, None, "Activo", "Graduates in ~2 mo"),
     ]
-
     filas = []
     for idx, (nom, dias_vida, offset_ing, retiro_en_dias, est, nota) in enumerate(alumnos_raw, start=1):
         f_nac = hoy - timedelta(days=dias_vida)
@@ -441,7 +608,6 @@ def crear_datos_demo():
             f_term = hoy + timedelta(days=retiro_en_dias)
         else:
             f_term = sumar_5_anos(f_nac)
-
         filas.append({
             "ID": idx, "Nombre": nom, "Fecha_Nacimiento": f_nac,
             "Fecha_Ingreso": f_ing, "Fecha_Termino": f_term,
@@ -453,7 +619,6 @@ def normalizar_dataframe(df):
     df = df.copy()
     if "Nombre" not in df.columns or "Fecha_Nacimiento" not in df.columns:
         raise ValueError("Required columns: 'Nombre' and 'Fecha_Nacimiento'.")
-
     df["Nombre"] = df["Nombre"].astype(str).str.strip()
     df = df[df["Nombre"] != ""]
     df["Fecha_Nacimiento"] = pd.to_datetime(df["Fecha_Nacimiento"], errors="coerce").dt.date
@@ -475,13 +640,9 @@ def normalizar_dataframe(df):
     if "Estado" not in df.columns:
         df["Estado"] = "Activo"
     else:
-        def norm_estado(val):
-            v = str(val).strip().lower()
-            if v in ["inactivo", "inactive"]:
-                return "Inactivo"
-            return "Activo"
-        df["Estado"] = df["Estado"].fillna("Activo").apply(norm_estado)
-
+        df["Estado"] = df["Estado"].fillna("Activo").apply(
+            lambda v: "Inactivo" if str(v).strip().lower() in ["inactivo", "inactive"] else "Activo"
+        )
     if "Notas" not in df.columns:
         df["Notas"] = ""
     else:
@@ -523,13 +684,12 @@ def evaluar_grupo_key(row, fecha_eval):
 def nombre_grupo(gkey, lang):
     if gkey in GROUP_LABELS[lang]:
         return GROUP_LABELS[lang][gkey]
-    mapa = {
+    return {
         "UNBORN": T[lang]["st_unborn"],
         "GRAD": T[lang]["st_grad"],
         "FUTURE": T[lang]["st_future"],
         "INACTIVE": T[lang]["st_inactive"],
-    }
-    return mapa.get(gkey, gkey)
+    }.get(gkey, gkey)
 
 def clasificar_ocupacion(ocupados, lang):
     if ocupados > CAPACIDAD_MAX:
@@ -569,31 +729,23 @@ def evaluar_solicitud_rango(df, f_nac, f_ing, f_term):
         for a_nac, a_ing, a_term in activos:
             if a_ing <= d <= a_term and grupo_key_por_edad(a_nac, d) == gkey:
                 ocupados += 1
-
         dias_info.append((d, gkey, ocupados, ocupados < CAPACIDAD_MAX))
 
-    recorrido = []
+    recorrido, conflictos, ventanas_disp = [], [], []
     for d, grp, occ, disp in dias_info:
         if not recorrido or recorrido[-1]["Grupo"] != grp:
             recorrido.append({"Grupo": grp, "Desde": d, "Hasta": d, "Max_Con_Postulante": occ + 1})
         else:
             recorrido[-1]["Hasta"] = d
-            if occ + 1 > recorrido[-1]["Max_Con_Postulante"]:
-                recorrido[-1]["Max_Con_Postulante"] = occ + 1
+            recorrido[-1]["Max_Con_Postulante"] = max(recorrido[-1]["Max_Con_Postulante"], occ + 1)
 
-    conflictos = []
-    for d, grp, occ, disp in dias_info:
         if not disp:
             if not conflictos or conflictos[-1]["Grupo"] != grp or (d - conflictos[-1]["Hasta"]).days > 1:
                 conflictos.append({"Grupo": grp, "Desde": d, "Hasta": d, "Max_Ocupados": occ})
             else:
                 conflictos[-1]["Hasta"] = d
-                if occ > conflictos[-1]["Max_Ocupados"]:
-                    conflictos[-1]["Max_Ocupados"] = occ
-
-    ventanas_disp = []
-    for d, grp, occ, disp in dias_info:
-        if disp:
+                conflictos[-1]["Max_Ocupados"] = max(conflictos[-1]["Max_Ocupados"], occ)
+        else:
             if not ventanas_disp or (d - ventanas_disp[-1]["Hasta"]).days > 1:
                 ventanas_disp.append({"Desde": d, "Hasta": d, "Dias": 1})
             else:
@@ -602,26 +754,30 @@ def evaluar_solicitud_rango(df, f_nac, f_ing, f_term):
 
     return recorrido, conflictos, ventanas_disp
 
-def redactar_correo(tipo, f_ing, f_term, mail_lang, mejor_ventana=None):
+def redactar_correo(tipo, f_ing, f_term, mail_lang, mejor_ventana=None, nombre_nino="", nombre_apoderado=""):
     ini_txt = fmt_fecha_larga(f_ing, mail_lang)
     fin_txt = fmt_fecha_larga(f_term, mail_lang)
+    saludo_en = f"Hello {nombre_apoderado}," if nombre_apoderado else "Hello,"
+    saludo_es = f"Hola {nombre_apoderado}," if nombre_apoderado else "Hola,"
+    ref_en = f" for {nombre_nino}" if nombre_nino else ""
+    ref_es = f" para {nombre_nino}" if nombre_nino else ""
 
     if tipo == "SI":
         if mail_lang == "EN":
             return (
                 f"Subject: Spot Availability at Mi Palacio Day Care\n\n"
-                f"Hello,\n\n"
+                f"{saludo_en}\n\n"
                 f"Thank you for reaching out to Mi Palacio Day Care! We are happy to let you know that we have "
-                f"availability for your requested dates (from {ini_txt} to {fin_txt}).\n\n"
+                f"availability{ref_en} for your requested dates (from {ini_txt} to {fin_txt}).\n\n"
                 f"Please let us know if you would like to schedule a tour or move forward with the enrollment process "
                 f"to reserve your spot.\n\n"
                 f"Warm regards,\nMi Palacio Day Care Team"
             )
         return (
             f"Asunto: Disponibilidad de cupo en Mi Palacio Day Care\n\n"
-            f"Hola,\n\n"
+            f"{saludo_es}\n\n"
             f"¡Gracias por escribirnos a Mi Palacio Day Care! Nos alegra confirmarles que sí contamos con "
-            f"disponibilidad para el período solicitado (del {ini_txt} al {fin_txt}).\n\n"
+            f"disponibilidad{ref_es} para el período solicitado (del {ini_txt} al {fin_txt}).\n\n"
             f"Avísennos si les gustaría agendar una visita o avanzar con el proceso de matrícula para reservar el cupo.\n\n"
             f"Saludos cordiales,\nEquipo Mi Palacio Day Care"
         )
@@ -632,8 +788,8 @@ def redactar_correo(tipo, f_ing, f_term, mail_lang, mejor_ventana=None):
         if mail_lang == "EN":
             return (
                 f"Subject: Availability Update — Mi Palacio Day Care\n\n"
-                f"Hello,\n\n"
-                f"Thank you for contacting Mi Palacio Day Care. We reviewed our classroom availability for your "
+                f"{saludo_en}\n\n"
+                f"Thank you for contacting Mi Palacio Day Care. We reviewed our classroom availability{ref_en} for your "
                 f"requested dates (from {ini_txt} to {fin_txt}) and unfortunately we do not have an opening for the full period, "
                 f"as the corresponding classroom is currently at full capacity.\n\n"
                 f"However, we do have continuous availability starting {v_ini} through {v_fin}. "
@@ -643,8 +799,8 @@ def redactar_correo(tipo, f_ing, f_term, mail_lang, mejor_ventana=None):
             )
         return (
             f"Asunto: Información de disponibilidad — Mi Palacio Day Care\n\n"
-            f"Hola,\n\n"
-            f"Gracias por escribirnos a Mi Palacio Day Care. Revisamos nuestra disponibilidad para el período solicitado "
+            f"{saludo_es}\n\n"
+            f"Gracias por escribirnos a Mi Palacio Day Care. Revisamos nuestra disponibilidad{ref_es} para el período solicitado "
             f"(del {ini_txt} al {fin_txt}) y lamentablemente no contamos con cupo para el rango completo, ya que la sala "
             f"correspondiente se encuentra llena.\n\n"
             f"Sin embargo, sí tenemos disponibilidad continua para recibirlos desde el {v_ini} hasta el {v_fin}. "
@@ -655,16 +811,16 @@ def redactar_correo(tipo, f_ing, f_term, mail_lang, mejor_ventana=None):
     if mail_lang == "EN":
         return (
             f"Subject: Waitlist Information — Mi Palacio Day Care\n\n"
-            f"Hello,\n\n"
-            f"Thank you for reaching out to Mi Palacio Day Care. We reviewed our availability from {ini_txt} to {fin_txt}, "
+            f"{saludo_en}\n\n"
+            f"Thank you for reaching out to Mi Palacio Day Care. We reviewed our availability{ref_en} from {ini_txt} to {fin_txt}, "
             f"and unfortunately the classroom for your child's age group is currently full.\n\n"
             f"If you would like, we would be happy to add your family to our waitlist and notify you as soon as a spot opens up.\n\n"
             f"Warm regards,\nMi Palacio Day Care Team"
         )
     return (
         f"Asunto: Información de disponibilidad — Mi Palacio Day Care\n\n"
-        f"Hola,\n\n"
-        f"Gracias por escribirnos a Mi Palacio Day Care. Revisamos nuestra disponibilidad del {ini_txt} al {fin_txt} "
+        f"{saludo_es}\n\n"
+        f"Gracias por escribirnos a Mi Palacio Day Care. Revisamos nuestra disponibilidad{ref_es} del {ini_txt} al {fin_txt} "
         f"y por el momento la sala correspondiente a su edad se encuentra completa.\n\n"
         f"Si desean, podemos anotarlos en nuestra lista de espera para avisarles apenas se libere un cupo.\n\n"
         f"Saludos cordiales,\nEquipo Mi Palacio Day Care"
@@ -673,10 +829,14 @@ def redactar_correo(tipo, f_ing, f_term, mail_lang, mejor_ventana=None):
 # --- INICIALIZACIÓN DE ESTADO ---
 if "df_demo" not in st.session_state:
     st.session_state.df_demo = crear_datos_demo()
+if "sheet_url" not in st.session_state:
+    st.session_state.sheet_url = DEFAULT_SHEET_URL
+if "req_meta" not in st.session_state:
+    st.session_state.req_meta = {}  # {sol_id: {"estado": "Abierta", "fecha_respuesta": None}}
 
 df = st.session_state.df_demo
 
-# --- ENCABEZADO CON SELECTOR DE IDIOMA Y 4 KPIs ---
+# --- ENCABEZADO ---
 col_tit, col_kpi, col_ctrl = st.columns([2.1, 2.7, 1.1], vertical_alignment="center")
 
 with col_ctrl:
@@ -689,6 +849,7 @@ with col_ctrl:
     lang = "ES" if "ES" in lang_choice else "EN"
     if st.button(T[lang]["reset_btn"], use_container_width=True):
         st.session_state.df_demo = crear_datos_demo()
+        st.session_state.req_meta = {}
         st.rerun()
 
 with col_tit:
@@ -705,14 +866,11 @@ with col_kpi:
     occ_hoy = (activos_hoy / cap_total * 100) if cap_total > 0 else 0
 
     if tasa_retiro <= 5:
-        retiro_label = T[lang]["early_good"]
-        retiro_color = "normal"
+        retiro_label, retiro_color = T[lang]["early_good"], "normal"
     elif tasa_retiro <= 15:
-        retiro_label = T[lang]["early_mid"]
-        retiro_color = "off"
+        retiro_label, retiro_color = T[lang]["early_mid"], "off"
     else:
-        retiro_label = T[lang]["early_high"]
-        retiro_color = "inverse"
+        retiro_label, retiro_color = T[lang]["early_high"], "inverse"
 
     k1, k2, k3, k4 = st.columns(4)
     k1.metric(T[lang]["m_active"], f"{activos_hoy}/{cap_total}")
@@ -721,10 +879,332 @@ with col_kpi:
     k4.metric(T[lang]["m_early"], f"{tasa_retiro:.1f}%", delta=retiro_label, delta_color=retiro_color)
 
 # --- PESTAÑAS ---
-tab_eval, tab_timeline, tab_diario, tab_alumnos, tab_datos = st.tabs(T[lang]["tabs"])
+tab_inbox, tab_eval, tab_timeline, tab_diario, tab_alumnos, tab_datos = st.tabs(T[lang]["tabs"])
 
 # ==============================================================================
-# PESTAÑA 1: EVALUAR SOLICITUD
+# PESTAÑA 1: MANEJO DE SOLICITUDES (GOOGLE FORMS / SHEETS)
+# ==============================================================================
+with tab_inbox:
+    c_top1, c_top2 = st.columns([2.5, 1], vertical_alignment="center")
+    with c_top1:
+        st.subheader(T[lang]["req_title"])
+    with c_top2:
+        if st.button(T[lang]["req_refresh"], use_container_width=True):
+            cargar_google_sheet_csv.clear()
+            st.rerun()
+
+    # Carga del Google Sheet (con fallback a datos de ejemplo si el Sheet no es público)
+    usando_ejemplo_req = False
+    try:
+        df_form_raw = cargar_google_sheet_csv(st.session_state.sheet_url)
+        if df_form_raw.empty:
+            st.info("El Google Sheet está conectado pero aún no tiene respuestas.")
+    except Exception:
+        usando_ejemplo_req = True
+        st.warning(T[lang]["req_load_err"])
+        df_form_raw = crear_solicitudes_ejemplo()
+
+    if not df_form_raw.empty:
+        cols_form = list(df_form_raw.columns)
+        opciones_col = ["(Ninguna)"] + cols_form
+
+        # Detección automática de columnas
+        auto_ts = detectar_columna(cols_form, ["marca temporal", "timestamp", "submitted", "enviado"]) or cols_form[0]
+        auto_child = detectar_columna(cols_form, ["niño", "nino", "alumno", "child", "student", "nombre", "name"], excluir=[auto_ts])
+        auto_dob = detectar_columna(cols_form, ["nacimiento", "birth", "dob", "cumple"], excluir=[auto_ts])
+        auto_start = detectar_columna(cols_form, ["ingreso", "inicio", "start", "entrada", "fecha deseada"], excluir=[auto_ts, auto_dob])
+        auto_end = detectar_columna(cols_form, ["término", "termino", "salida", "fin", "end", "hasta"], excluir=[auto_ts, auto_dob, auto_start])
+        auto_parent = detectar_columna(cols_form, ["apoderado", "padre", "madre", "parent", "guardian", "tutor"], excluir=[auto_ts, auto_child])
+        auto_email = detectar_columna(cols_form, ["correo", "email", "e-mail", "mail"], excluir=[auto_ts])
+
+        with st.expander(T[lang]["req_config"], expanded=False):
+            nueva_url = st.text_input(T[lang]["req_sheet_url"], value=st.session_state.sheet_url)
+            if nueva_url != st.session_state.sheet_url:
+                st.session_state.sheet_url = nueva_url
+                cargar_google_sheet_csv.clear()
+                st.rerun()
+
+            mc1, mc2, mc3 = st.columns(3)
+            with mc1:
+                col_ts = st.selectbox("Fecha de llegada (Timestamp)", opciones_col, index=opciones_col.index(auto_ts) if auto_ts in opciones_col else 0)
+                col_child = st.selectbox("Nombre del niño", opciones_col, index=opciones_col.index(auto_child) if auto_child in opciones_col else 0)
+            with mc2:
+                col_dob = st.selectbox("Fecha de nacimiento", opciones_col, index=opciones_col.index(auto_dob) if auto_dob in opciones_col else 0)
+                col_start = st.selectbox("Fecha de ingreso", opciones_col, index=opciones_col.index(auto_start) if auto_start in opciones_col else 0)
+            with mc3:
+                col_end = st.selectbox("Fecha de término (opcional)", opciones_col, index=opciones_col.index(auto_end) if auto_end in opciones_col else 0)
+                col_parent = st.selectbox("Apoderado (opcional)", opciones_col, index=opciones_col.index(auto_parent) if auto_parent in opciones_col else 0)
+            col_email = st.selectbox("Correo (opcional)", opciones_col, index=opciones_col.index(auto_email) if auto_email in opciones_col else 0)
+            st.caption(T[lang]["req_note_session"])
+
+        if not usando_ejemplo_req:
+            st.caption(f"✅ {T[lang]['req_loaded_ok'].format(n=len(df_form_raw))}")
+
+        # Construir tabla enriquecida de solicitudes
+        ahora = datetime.now()
+        filas_bandeja = []
+        tiempos_abiertas = []
+
+        for idx, row in df_form_raw.iterrows():
+            sol_id = idx + 1
+            if sol_id not in st.session_state.req_meta:
+                st.session_state.req_meta[sol_id] = {"estado": "Abierta", "fecha_respuesta": None}
+
+            meta = st.session_state.req_meta[sol_id]
+            estado_act = meta["estado"]
+            dt_llegada = parse_timestamp_seguro(row[col_ts]) if col_ts != "(Ninguna)" else None
+
+            if dt_llegada is not None:
+                dt_fin = meta["fecha_respuesta"] if (estado_act not in ["Abierta", "En revisión"] and meta["fecha_respuesta"]) else ahora
+                delta_seg = (dt_fin - dt_llegada).total_seconds()
+                if estado_act in ["Abierta", "En revisión"]:
+                    tiempos_abiertas.append(max(delta_seg, 0))
+                tiempo_txt = fmt_duracion(delta_seg)
+                if estado_act in ["Abierta", "En revisión"] and delta_seg > 48 * 3600:
+                    tiempo_txt = f"⚠️ {tiempo_txt}"
+                llegada_txt = dt_llegada.strftime("%m/%d/%Y %H:%M") if lang == "EN" else dt_llegada.strftime("%d/%m/%Y %H:%M")
+            else:
+                tiempo_txt = "—"
+                llegada_txt = str(row[col_ts]) if col_ts != "(Ninguna)" else "—"
+
+            nom_nino = str(row[col_child]).strip() if (col_child != "(Ninguna)" and pd.notna(row[col_child])) else f"Solicitud #{sol_id}"
+            f_nac_s = parse_fecha_segura(row[col_dob]) if col_dob != "(Ninguna)" else None
+            f_ing_s = parse_fecha_segura(row[col_start]) if col_start != "(Ninguna)" else None
+            f_term_s = parse_fecha_segura(row[col_end]) if col_end != "(Ninguna)" else None
+            nom_apod = str(row[col_parent]).strip() if (col_parent != "(Ninguna)" and pd.notna(row[col_parent])) else ""
+            mail_apod = str(row[col_email]).strip() if (col_email != "(Ninguna)" and pd.notna(row[col_email])) else ""
+
+            filas_bandeja.append({
+                "_sol_id": sol_id,
+                "_raw_idx": idx,
+                "_estado_key": estado_act,
+                "_fnac": f_nac_s,
+                "_fing": f_ing_s,
+                "_fterm": f_term_s,
+                "_apoderado": nom_apod,
+                "_email": mail_apod,
+                T[lang]["req_col_id"]: sol_id,
+                T[lang]["req_col_arrived"]: llegada_txt,
+                T[lang]["req_col_child"]: nom_nino,
+                T[lang]["req_col_start"]: fmt_fecha_corta(f_ing_s, lang),
+                T[lang]["req_col_resp_time"]: tiempo_txt,
+                T[lang]["req_col_status"]: REQ_STATE_LABELS[lang][estado_act],
+            })
+
+        df_bandeja = pd.DataFrame(filas_bandeja)
+
+        # Métricas de la bandeja
+        bm1, bm2, bm3, bm4 = st.columns(4)
+        bm1.metric(T[lang]["req_m_total"], len(df_bandeja))
+        bm2.metric(T[lang]["req_m_open"], int(df_bandeja["_estado_key"].isin(["Abierta", "En revisión"]).sum()))
+        bm3.metric(T[lang]["req_m_wait"], int((df_bandeja["_estado_key"] == "Lista de espera").sum()))
+        avg_seg = sum(tiempos_abiertas) / len(tiempos_abiertas) if tiempos_abiertas else None
+        bm4.metric(T[lang]["req_m_avg_time"], fmt_duracion(avg_seg))
+
+        # Filtro por estado
+        filtro_opts = T[lang]["req_filter_opts"]
+        filtro_sel = st.radio(T[lang]["req_filter_label"], filtro_opts, horizontal=True)
+
+        if filtro_sel == filtro_opts[1]:  # Abiertas
+            df_filt = df_bandeja[df_bandeja["_estado_key"].isin(["Abierta", "En revisión"])]
+        elif filtro_sel == filtro_opts[2]:  # Lista de espera
+            df_filt = df_bandeja[df_bandeja["_estado_key"] == "Lista de espera"]
+        elif filtro_sel == filtro_opts[3]:  # Aceptadas
+            df_filt = df_bandeja[df_bandeja["_estado_key"] == "Aceptada"]
+        elif filtro_sel == filtro_opts[4]:  # Cerradas
+            df_filt = df_bandeja[df_bandeja["_estado_key"] == "Cerrada"]
+        else:
+            df_filt = df_bandeja
+
+        df_filt = df_filt.reset_index(drop=True)
+        cols_visibles = [
+            T[lang]["req_col_id"],
+            T[lang]["req_col_arrived"],
+            T[lang]["req_col_child"],
+            T[lang]["req_col_start"],
+            T[lang]["req_col_resp_time"],
+            T[lang]["req_col_status"],
+        ]
+
+        st.caption(T[lang]["req_click_hint"])
+        evento_tabla = st.dataframe(
+            df_filt[cols_visibles],
+            use_container_width=True,
+            hide_index=True,
+            on_select="rerun",
+            selection_mode="single-row",
+            key="tabla_solicitudes"
+        )
+
+        filas_sel = evento_tabla.selection.rows if evento_tabla and hasattr(evento_tabla, "selection") else []
+
+        if filas_sel:
+            sol = df_filt.iloc[filas_sel[0]]
+            sol_id = int(sol["_sol_id"])
+            raw_row = df_form_raw.iloc[int(sol["_raw_idx"])]
+
+            st.divider()
+            d_hdr1, d_hdr2 = st.columns([2, 1.5], vertical_alignment="center")
+            with d_hdr1:
+                st.subheader(f"📋 {T[lang]['req_detail_title']} — #{sol_id}: {sol[T[lang]['req_col_child']]}")
+                info_extra = []
+                if sol["_apoderado"]:
+                    info_extra.append(f"👤 {sol['_apoderado']}")
+                if sol["_email"]:
+                    info_extra.append(f"✉️ {sol['_email']}")
+                info_extra.append(f"🕒 {sol[T[lang]['req_col_arrived']]} ({sol[T[lang]['req_col_resp_time']]})")
+                st.caption("  |  ".join(info_extra))
+
+            with d_hdr2:
+                sc1, sc2 = st.columns([1.5, 1], vertical_alignment="bottom")
+                with sc1:
+                    nuevo_est = st.selectbox(
+                        T[lang]["req_change_status"],
+                        REQ_STATES,
+                        index=REQ_STATES.index(sol["_estado_key"]),
+                        format_func=lambda s: REQ_STATE_LABELS[lang][s],
+                        key=f"sel_est_{sol_id}"
+                    )
+                with sc2:
+                    if st.button(T[lang]["req_save_status"], use_container_width=True, key=f"btn_est_{sol_id}"):
+                        prev_resp = st.session_state.req_meta[sol_id].get("fecha_respuesta")
+                        if nuevo_est in ["Abierta", "En revisión"]:
+                            f_resp_nueva = None
+                        else:
+                            f_resp_nueva = prev_resp or datetime.now()
+                        st.session_state.req_meta[sol_id] = {"estado": nuevo_est, "fecha_respuesta": f_resp_nueva}
+                        st.toast(T[lang]["req_status_saved"])
+                        st.rerun()
+
+            with st.expander(T[lang]["req_raw_data"]):
+                st.table(pd.DataFrame({"Campo": raw_row.index.astype(str), "Respuesta": raw_row.values.astype(str)}))
+
+            # Fechas para simulación (permite ajustar si faltaba alguna en el Form)
+            f_nac_init = sol["_fnac"]
+            f_ing_init = sol["_fing"]
+            if f_nac_init is None or f_ing_init is None:
+                st.warning(T[lang]["req_missing_dates"])
+
+            dc1, dc2, dc3 = st.columns(3)
+            with dc1:
+                s_fnac = st.date_input(
+                    T[lang]["ev_dob"],
+                    value=f_nac_init or (date.today() - timedelta(days=450)),
+                    min_value=date(2018, 1, 1),
+                    key=f"s_fnac_{sol_id}"
+                )
+            with dc2:
+                s_fing = st.date_input(
+                    T[lang]["ev_start"],
+                    value=f_ing_init or (date.today() + timedelta(days=15)),
+                    key=f"s_fing_{sol_id}"
+                )
+            with dc3:
+                s_fterm_def = sol["_fterm"] if sol["_fterm"] is not None else sumar_5_anos(s_fnac)
+                s_fterm = st.date_input(
+                    T[lang]["ev_end"],
+                    value=max(s_fterm_def, s_fing),
+                    key=f"s_fterm_{sol_id}"
+                )
+
+            if s_fterm < s_fing:
+                st.error(T[lang]["ev_date_err"])
+            else:
+                recorrido, conflictos, ventanas_disp = evaluar_solicitud_rango(df, s_fnac, s_fing, s_fterm)
+
+                if not conflictos:
+                    st.success(
+                        f"### {T[lang]['ev_yes_title']}\n" +
+                        T[lang]["ev_yes_body"].format(
+                            start=fmt_fecha_larga(s_fing, lang),
+                            end=fmt_fecha_larga(s_fterm, lang)
+                        )
+                    )
+                    df_rec = pd.DataFrame([
+                        {
+                            T[lang]["col_course"]: nombre_grupo(r["Grupo"], lang),
+                            T[lang]["col_from"]: fmt_fecha_corta(r["Desde"], lang),
+                            T[lang]["col_to"]: fmt_fecha_corta(r["Hasta"], lang),
+                            T[lang]["col_max_occ"]: f"{r['Max_Con_Postulante']}/{CAPACIDAD_MAX}"
+                        }
+                        for r in recorrido
+                    ])
+                    st.dataframe(df_rec, hide_index=True, use_container_width=True)
+
+                    if sol["_estado_key"] != "Aceptada":
+                        if st.button(T[lang]["req_enroll_btn"], type="primary", key=f"enroll_sol_{sol_id}"):
+                            nuevo_id = int(df["ID"].max()) + 1 if not df.empty else 1
+                            nuevo_reg = pd.DataFrame([{
+                                "ID": nuevo_id,
+                                "Nombre": sol[T[lang]["req_col_child"]],
+                                "Fecha_Nacimiento": s_fnac,
+                                "Fecha_Ingreso": s_fing,
+                                "Fecha_Termino": s_fterm,
+                                "Estado": "Activo",
+                                "Notas": f"Solicitud #{sol_id} ({sol['_email']})" if sol["_email"] else f"Solicitud #{sol_id}"
+                            }])
+                            st.session_state.df_demo = pd.concat([df, nuevo_reg], ignore_index=True)
+                            st.session_state.req_meta[sol_id] = {"estado": "Aceptada", "fecha_respuesta": datetime.now()}
+                            st.rerun()
+
+                    tipo_correo_sol, mejor_vent_sol = "SI", None
+                else:
+                    st.error(
+                        f"### {T[lang]['ev_no_title']}\n" +
+                        T[lang]["ev_no_body"].format(
+                            start=fmt_fecha_larga(s_fing, lang),
+                            end=fmt_fecha_larga(s_fterm, lang)
+                        )
+                    )
+                    df_conf = pd.DataFrame([
+                        {
+                            T[lang]["col_conflict_course"]: nombre_grupo(c["Grupo"], lang),
+                            T[lang]["col_from"]: fmt_fecha_corta(c["Desde"], lang),
+                            T[lang]["col_to"]: fmt_fecha_corta(c["Hasta"], lang),
+                            T[lang]["col_conflict_days"]: (c["Hasta"] - c["Desde"]).days + 1,
+                            T[lang]["col_situation"]: T[lang]["sit_out_age"] if c["Grupo"] not in GROUP_KEYS else f"{T[lang]['sit_full']} ({c['Max_Ocupados']}/{CAPACIDAD_MAX})"
+                        }
+                        for c in conflictos
+                    ])
+                    st.dataframe(df_conf, hide_index=True, use_container_width=True)
+
+                    ventanas_utiles = [v for v in ventanas_disp if v["Dias"] >= 15]
+                    if ventanas_utiles:
+                        mejor_vent_sol = max(ventanas_utiles, key=lambda x: x["Dias"])
+                        st.warning(
+                            T[lang]["ev_alt_rec"].format(
+                                start=fmt_fecha_larga(mejor_vent_sol["Desde"], lang),
+                                end=fmt_fecha_larga(mejor_vent_sol["Hasta"], lang),
+                                days=mejor_vent_sol["Dias"]
+                            )
+                        )
+                        tipo_correo_sol = "ALTERNATIVA"
+                    else:
+                        st.info(T[lang]["ev_no_windows"])
+                        tipo_correo_sol, mejor_vent_sol = "ESPERA", None
+
+                # Correo sugerido para la solicitud seleccionada
+                cm1, cm2 = st.columns([2.5, 1.2], vertical_alignment="center")
+                with cm1:
+                    st.markdown(f"**{T[lang]['email_header']}**")
+                with cm2:
+                    mail_ch_sol = st.radio(
+                        T[lang]["email_lang_label"],
+                        ["Español", "English"],
+                        index=0 if lang == "ES" else 1,
+                        horizontal=True,
+                        key=f"mail_lang_sol_{sol_id}"
+                    )
+                mail_l_sol = "ES" if mail_ch_sol == "Español" else "EN"
+                correo_sol = redactar_correo(
+                    tipo_correo_sol, s_fing, s_fterm, mail_l_sol, mejor_vent_sol,
+                    nombre_nino=sol[T[lang]["req_col_child"]],
+                    nombre_apoderado=sol["_apoderado"]
+                )
+                st.code(correo_sol, language=None)
+
+# ==============================================================================
+# PESTAÑA 2: EVALUAR SOLICITUD MANUAL
 # ==============================================================================
 with tab_eval:
     st.subheader(T[lang]["ev_title"])
@@ -762,7 +1242,6 @@ with tab_eval:
                     end=fmt_fecha_larga(ev_fterm, lang)
                 )
             )
-
             st.markdown(T[lang]["ev_path_title"])
             df_rec = pd.DataFrame([
                 {
@@ -791,9 +1270,7 @@ with tab_eval:
                             }])
                             st.session_state.df_demo = pd.concat([df, nuevo_reg], ignore_index=True)
                             st.rerun()
-
-            tipo_correo = "SI"
-            mejor_ventana = None
+            tipo_correo, mejor_ventana = "SI", None
         else:
             st.error(
                 f"### {T[lang]['ev_no_title']}\n" +
@@ -802,7 +1279,6 @@ with tab_eval:
                     end=fmt_fecha_larga(ev_fterm, lang)
                 )
             )
-
             df_conf = pd.DataFrame([
                 {
                     T[lang]["col_conflict_course"]: nombre_grupo(c["Grupo"], lang),
@@ -817,7 +1293,6 @@ with tab_eval:
 
             st.subheader(T[lang]["ev_alt_title"])
             ventanas_utiles = [v for v in ventanas_disp if v["Dias"] >= 15]
-
             if ventanas_utiles:
                 mejor_ventana = max(ventanas_utiles, key=lambda x: x["Dias"])
                 st.warning(
@@ -841,8 +1316,7 @@ with tab_eval:
                 tipo_correo = "ALTERNATIVA"
             else:
                 st.info(T[lang]["ev_no_windows"])
-                tipo_correo = "ESPERA"
-                mejor_ventana = None
+                tipo_correo, mejor_ventana = "ESPERA", None
 
         st.divider()
         cm1, cm2 = st.columns([2.5, 1.2], vertical_alignment="center")
@@ -857,11 +1331,10 @@ with tab_eval:
                 key="mail_lang_selector"
             )
         mail_lang = "ES" if mail_choice == "Español" else "EN"
-        correo_txt = redactar_correo(tipo_correo, ev_fing, ev_fterm, mail_lang, mejor_ventana)
-        st.code(correo_txt, language=None)
+        st.code(redactar_correo(tipo_correo, ev_fing, ev_fterm, mail_lang, mejor_ventana), language=None)
 
 # ==============================================================================
-# PESTAÑA 2: LÍNEA DE TIEMPO VISUAL
+# PESTAÑA 3: LÍNEA DE TIEMPO VISUAL
 # ==============================================================================
 with tab_timeline:
     c_ctrl1, c_ctrl2, c_ctrl3 = st.columns([1.2, 1.2, 2])
@@ -982,7 +1455,6 @@ with tab_timeline:
         else:
             st.info(T[lang]["ok_over"])
 
-    # --- DETALLE DE RETIROS ANTICIPADOS ---
     with st.expander(T[lang]["early_exp_title"].format(n=len(df_retiros), tot=total_activos_base, pct=tasa_retiro)):
         if df_retiros.empty:
             st.caption(T[lang]["early_none"])
@@ -1000,7 +1472,7 @@ with tab_timeline:
             st.dataframe(tabla_ret, hide_index=True, use_container_width=True)
 
 # ==============================================================================
-# PESTAÑA 3: DETALLE POR FECHA
+# PESTAÑA 4: DETALLE POR FECHA
 # ==============================================================================
 with tab_diario:
     col_f, _ = st.columns([1.2, 3])
@@ -1044,7 +1516,7 @@ with tab_diario:
                     st.caption(T[lang]["day_empty"])
 
 # ==============================================================================
-# PESTAÑA 4: GESTIONAR ALUMNOS
+# PESTAÑA 5: GESTIONAR ALUMNOS
 # ==============================================================================
 with tab_alumnos:
     col_add, col_edit = st.columns([1, 1.2], gap="large")
@@ -1116,7 +1588,7 @@ with tab_alumnos:
     st.dataframe(df, use_container_width=True, hide_index=True)
 
 # ==============================================================================
-# PESTAÑA 5: CARGAR / EXPORTAR BASE
+# PESTAÑA 6: CARGAR / EXPORTAR BASE
 # ==============================================================================
 with tab_datos:
     col_up, col_down = st.columns([1.3, 1], gap="large")
