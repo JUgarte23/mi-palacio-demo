@@ -141,12 +141,12 @@ T = {
             "👥 Gestionar Alumnos",
             "📂 Cargar / Exportar Base"
         ],
-        # --- Bandeja de Solicitudes ---
         "req_title": "Bandeja de solicitudes (Google Forms)",
         "req_refresh": "🔄 Actualizar desde Google Sheets",
         "req_config": "⚙️ Configurar enlace y columnas del Google Form",
         "req_sheet_url": "Enlace del Google Sheet de respuestas:",
-        "req_load_err": "No se pudo leer el Google Sheet automáticamente. Verifica que esté compartido como **'Cualquier persona con el enlace (Lector)'**. Mientras tanto, se muestran solicitudes de prueba para que puedas probar el flujo.",
+        "req_empty_sheet": "El Google Sheet está conectado, pero aún no tiene respuestas registradas.",
+        "req_load_err": "No se pudo leer el Google Sheet. Verifica en Google Sheets que esté compartido como **'Cualquier persona con el enlace' → 'Lector'** y luego presiona **Actualizar**.",
         "req_loaded_ok": "Conectado a Google Sheets ({n} solicitudes encontradas).",
         "req_filter_label": "Filtrar por estado:",
         "req_filter_opts": ["Todas", "Abiertas (pendientes)", "Lista de espera", "Aceptadas", "Cerradas"],
@@ -169,7 +169,6 @@ T = {
         "req_missing_dates": "No se detectaron fechas válidas de nacimiento o ingreso en esta fila. Ajústalas abajo para simular disponibilidad:",
         "req_raw_data": "Ver todas las respuestas originales del formulario",
         "req_note_session": "Nota: En modo lectura por link (Opción 1), los cambios de estado se guardan durante tu sesión actual.",
-        # --- Evaluador ---
         "ev_title": "Simulador rápido de admisión",
         "ev_caption": "Ingresa los datos del postulante para saber de inmediato si puedes aceptar la solicitud o qué fechas alternativas ofrecer.",
         "ev_dob": "Fecha de nacimiento del niño:",
@@ -206,7 +205,6 @@ T = {
         "ev_no_windows": "No se encontraron ventanas continuas de al menos 15 días dentro del rango solicitado. Prueba extendiendo la fecha de término o revisando la pestaña **Línea de Tiempo de Cupos**.",
         "email_header": "✉️ Correo sugerido para responder a la familia",
         "email_lang_label": "Idioma del correo:",
-        # --- Timeline & otros ---
         "tl_start": "Iniciar proyección desde:",
         "tl_horizon": "Meses a proyectar:",
         "tl_text_mode": "Texto dentro de cada celda:",
@@ -303,12 +301,12 @@ T = {
             "👥 Manage Students",
             "📂 Import / Export Data"
         ],
-        # --- Requests Inbox ---
         "req_title": "Admission Requests Inbox (Google Forms)",
         "req_refresh": "🔄 Refresh from Google Sheets",
         "req_config": "⚙️ Configure Google Sheet link & form columns",
         "req_sheet_url": "Responses Google Sheet URL:",
-        "req_load_err": "Could not read the Google Sheet automatically. Make sure sharing is set to **'Anyone with the link (Viewer)'**. Sample requests are loaded below so you can test the workflow.",
+        "req_empty_sheet": "Google Sheet is connected, but there are no responses yet.",
+        "req_load_err": "Could not read the Google Sheet. Make sure sharing is set to **'Anyone with the link' → 'Viewer'** and click **Refresh**.",
         "req_loaded_ok": "Connected to Google Sheets ({n} requests found).",
         "req_filter_label": "Filter by status:",
         "req_filter_opts": ["All", "Open (pending)", "Waitlist", "Accepted", "Closed"],
@@ -331,7 +329,6 @@ T = {
         "req_missing_dates": "Could not detect valid birth or start dates in this row. Adjust them below to run the availability check:",
         "req_raw_data": "View all original form responses",
         "req_note_session": "Note: In link read-only mode (Option 1), status updates persist during your current session.",
-        # --- Evaluator ---
         "ev_title": "Quick Admission Evaluator",
         "ev_caption": "Enter the child's details to immediately see if you can accept the request or which alternative dates to offer.",
         "ev_dob": "Child's date of birth:",
@@ -368,7 +365,6 @@ T = {
         "ev_no_windows": "No continuous windows of at least 15 days were found within this range. Try extending the end date or checking the **Availability Timeline** tab.",
         "email_header": "✉️ Suggested email reply for the family",
         "email_lang_label": "Email language:",
-        # --- Timeline & others ---
         "tl_start": "Start projection from:",
         "tl_horizon": "Months to project:",
         "tl_text_mode": "Cell display:",
@@ -480,17 +476,19 @@ def sumar_5_anos(d):
 def parse_fecha_segura(val):
     if pd.isna(val) or str(val).strip() == "":
         return None
-    ts = pd.to_datetime(val, errors="coerce")
+    txt = str(val).strip()
+    ts = pd.to_datetime(txt, errors="coerce", dayfirst=True)
     if pd.isna(ts):
-        ts = pd.to_datetime(val, errors="coerce", dayfirst=True)
+        ts = pd.to_datetime(txt, errors="coerce", dayfirst=False)
     return ts.date() if not pd.isna(ts) else None
 
 def parse_timestamp_seguro(val):
     if pd.isna(val) or str(val).strip() == "":
         return None
-    ts = pd.to_datetime(val, errors="coerce")
+    txt = str(val).strip()
+    ts = pd.to_datetime(txt, errors="coerce", dayfirst=True)
     if pd.isna(ts):
-        ts = pd.to_datetime(val, errors="coerce", dayfirst=True)
+        ts = pd.to_datetime(txt, errors="coerce", dayfirst=False)
     return ts.to_pydatetime() if not pd.isna(ts) else None
 
 def sheet_url_a_csv(url):
@@ -519,42 +517,6 @@ def detectar_columna(cols, keywords, excluir=None):
             if kw in str(c).lower():
                 return c
     return None
-
-def crear_solicitudes_ejemplo():
-    ahora = datetime.now()
-    hoy = date.today()
-    return pd.DataFrame([
-        {
-            "Marca temporal": (ahora - timedelta(days=3, hours=4)).strftime("%Y-%m-%d %H:%M:%S"),
-            "Nombre del niño": "Oliver Smith",
-            "Fecha de nacimiento": (hoy - timedelta(days=460)).strftime("%Y-%m-%d"),
-            "Fecha de ingreso deseada": (hoy + timedelta(days=15)).strftime("%Y-%m-%d"),
-            "Fecha de término": (hoy + timedelta(days=270)).strftime("%Y-%m-%d"),
-            "Nombre apoderado": "Sarah Smith",
-            "Correo electrónico": "sarah.smith@example.com",
-            "Comentarios": "Full-time preferred"
-        },
-        {
-            "Marca temporal": (ahora - timedelta(days=1, hours=2)).strftime("%Y-%m-%d %H:%M:%S"),
-            "Nombre del niño": "Camila Torres",
-            "Fecha de nacimiento": (hoy - timedelta(days=210)).strftime("%Y-%m-%d"),
-            "Fecha de ingreso deseada": (hoy + timedelta(days=30)).strftime("%Y-%m-%d"),
-            "Fecha de término": "",
-            "Nombre apoderado": "Andrés Torres",
-            "Correo electrónico": "atorres@example.com",
-            "Comentarios": "Bilingual program"
-        },
-        {
-            "Marca temporal": (ahora - timedelta(hours=5)).strftime("%Y-%m-%d %H:%M:%S"),
-            "Nombre del niño": "Leo Johnson",
-            "Fecha de nacimiento": (hoy - timedelta(days=850)).strftime("%Y-%m-%d"),
-            "Fecha de ingreso deseada": (hoy + timedelta(days=20)).strftime("%Y-%m-%d"),
-            "Fecha de término": "",
-            "Nombre apoderado": "Emily Johnson",
-            "Correo electrónico": "emily.j@example.com",
-            "Comentarios": ""
-        }
-    ])
 
 def calcular_retiros_anticipados(df):
     if df.empty:
@@ -832,7 +794,7 @@ if "df_demo" not in st.session_state:
 if "sheet_url" not in st.session_state:
     st.session_state.sheet_url = DEFAULT_SHEET_URL
 if "req_meta" not in st.session_state:
-    st.session_state.req_meta = {}  # {sol_id: {"estado": "Abierta", "fecha_respuesta": None}}
+    st.session_state.req_meta = {}
 
 df = st.session_state.df_demo
 
@@ -893,29 +855,26 @@ with tab_inbox:
             cargar_google_sheet_csv.clear()
             st.rerun()
 
-    # Carga del Google Sheet (con fallback a datos de ejemplo si el Sheet no es público)
-    usando_ejemplo_req = False
+    # Carga directa desde Google Sheets (sin solicitudes ficticias)
+    df_form_raw = pd.DataFrame()
     try:
         df_form_raw = cargar_google_sheet_csv(st.session_state.sheet_url)
         if df_form_raw.empty:
-            st.info("El Google Sheet está conectado pero aún no tiene respuestas.")
+            st.info(T[lang]["req_empty_sheet"])
     except Exception:
-        usando_ejemplo_req = True
-        st.warning(T[lang]["req_load_err"])
-        df_form_raw = crear_solicitudes_ejemplo()
+        st.error(T[lang]["req_load_err"])
 
     if not df_form_raw.empty:
         cols_form = list(df_form_raw.columns)
         opciones_col = ["(Ninguna)"] + cols_form
 
-        # Detección automática de columnas
         auto_ts = detectar_columna(cols_form, ["marca temporal", "timestamp", "submitted", "enviado"]) or cols_form[0]
-        auto_child = detectar_columna(cols_form, ["niño", "nino", "alumno", "child", "student", "nombre", "name"], excluir=[auto_ts])
-        auto_dob = detectar_columna(cols_form, ["nacimiento", "birth", "dob", "cumple"], excluir=[auto_ts])
-        auto_start = detectar_columna(cols_form, ["ingreso", "inicio", "start", "entrada", "fecha deseada"], excluir=[auto_ts, auto_dob])
+        auto_child = detectar_columna(cols_form, ["child", "niño", "nino", "alumno", "student", "nombre", "name"], excluir=[auto_ts])
+        auto_dob = detectar_columna(cols_form, ["birth", "nacimiento", "dob", "cumple"], excluir=[auto_ts])
+        auto_start = detectar_columna(cols_form, ["start", "ingreso", "inicio", "entrada", "fecha deseada"], excluir=[auto_ts, auto_dob])
         auto_end = detectar_columna(cols_form, ["término", "termino", "salida", "fin", "end", "hasta"], excluir=[auto_ts, auto_dob, auto_start])
-        auto_parent = detectar_columna(cols_form, ["apoderado", "padre", "madre", "parent", "guardian", "tutor"], excluir=[auto_ts, auto_child])
-        auto_email = detectar_columna(cols_form, ["correo", "email", "e-mail", "mail"], excluir=[auto_ts])
+        auto_parent = detectar_columna(cols_form, ["parent", "apoderado", "padre", "madre", "guardian", "tutor"], excluir=[auto_ts, auto_child])
+        auto_email = detectar_columna(cols_form, ["email", "correo", "e-mail", "mail"], excluir=[auto_ts])
 
         with st.expander(T[lang]["req_config"], expanded=False):
             nueva_url = st.text_input(T[lang]["req_sheet_url"], value=st.session_state.sheet_url)
@@ -937,10 +896,8 @@ with tab_inbox:
             col_email = st.selectbox("Correo (opcional)", opciones_col, index=opciones_col.index(auto_email) if auto_email in opciones_col else 0)
             st.caption(T[lang]["req_note_session"])
 
-        if not usando_ejemplo_req:
-            st.caption(f"✅ {T[lang]['req_loaded_ok'].format(n=len(df_form_raw))}")
+        st.caption(f"✅ {T[lang]['req_loaded_ok'].format(n=len(df_form_raw))}")
 
-        # Construir tabla enriquecida de solicitudes
         ahora = datetime.now()
         filas_bandeja = []
         tiempos_abiertas = []
@@ -959,7 +916,7 @@ with tab_inbox:
                 delta_seg = (dt_fin - dt_llegada).total_seconds()
                 if estado_act in ["Abierta", "En revisión"]:
                     tiempos_abiertas.append(max(delta_seg, 0))
-                tiempo_txt = fmt_duracion(delta_seg)
+                tiempo_txt = fmt_duracion(max(delta_seg, 0))
                 if estado_act in ["Abierta", "En revisión"] and delta_seg > 48 * 3600:
                     tiempo_txt = f"⚠️ {tiempo_txt}"
                 llegada_txt = dt_llegada.strftime("%m/%d/%Y %H:%M") if lang == "EN" else dt_llegada.strftime("%d/%m/%Y %H:%M")
@@ -993,7 +950,6 @@ with tab_inbox:
 
         df_bandeja = pd.DataFrame(filas_bandeja)
 
-        # Métricas de la bandeja
         bm1, bm2, bm3, bm4 = st.columns(4)
         bm1.metric(T[lang]["req_m_total"], len(df_bandeja))
         bm2.metric(T[lang]["req_m_open"], int(df_bandeja["_estado_key"].isin(["Abierta", "En revisión"]).sum()))
@@ -1001,17 +957,16 @@ with tab_inbox:
         avg_seg = sum(tiempos_abiertas) / len(tiempos_abiertas) if tiempos_abiertas else None
         bm4.metric(T[lang]["req_m_avg_time"], fmt_duracion(avg_seg))
 
-        # Filtro por estado
         filtro_opts = T[lang]["req_filter_opts"]
         filtro_sel = st.radio(T[lang]["req_filter_label"], filtro_opts, horizontal=True)
 
-        if filtro_sel == filtro_opts[1]:  # Abiertas
+        if filtro_sel == filtro_opts[1]:
             df_filt = df_bandeja[df_bandeja["_estado_key"].isin(["Abierta", "En revisión"])]
-        elif filtro_sel == filtro_opts[2]:  # Lista de espera
+        elif filtro_sel == filtro_opts[2]:
             df_filt = df_bandeja[df_bandeja["_estado_key"] == "Lista de espera"]
-        elif filtro_sel == filtro_opts[3]:  # Aceptadas
+        elif filtro_sel == filtro_opts[3]:
             df_filt = df_bandeja[df_bandeja["_estado_key"] == "Aceptada"]
-        elif filtro_sel == filtro_opts[4]:  # Cerradas
+        elif filtro_sel == filtro_opts[4]:
             df_filt = df_bandeja[df_bandeja["_estado_key"] == "Cerrada"]
         else:
             df_filt = df_bandeja
@@ -1079,7 +1034,6 @@ with tab_inbox:
             with st.expander(T[lang]["req_raw_data"]):
                 st.table(pd.DataFrame({"Campo": raw_row.index.astype(str), "Respuesta": raw_row.values.astype(str)}))
 
-            # Fechas para simulación (permite ajustar si faltaba alguna en el Form)
             f_nac_init = sol["_fnac"]
             f_ing_init = sol["_fing"]
             if f_nac_init is None or f_ing_init is None:
@@ -1183,7 +1137,6 @@ with tab_inbox:
                         st.info(T[lang]["ev_no_windows"])
                         tipo_correo_sol, mejor_vent_sol = "ESPERA", None
 
-                # Correo sugerido para la solicitud seleccionada
                 cm1, cm2 = st.columns([2.5, 1.2], vertical_alignment="center")
                 with cm1:
                     st.markdown(f"**{T[lang]['email_header']}**")
