@@ -170,11 +170,11 @@ T = {
         "req_raw_data": "Ver todas las respuestas originales del formulario",
         "req_note_session": "Nota: En modo lectura por link (Opción 1), los cambios de estado se guardan durante tu sesión actual.",
         "ev_title": "Simulador rápido de admisión",
-        "ev_caption": "Ingresa los datos del postulante para saber de inmediato si puedes aceptar la solicitud o qué fechas alternativas ofrecer.",
+        "ev_caption": "Ingresa los datos del postulante y mueve el punto de fecha de término para evaluar cupos en tiempo real.",
         "ev_dob": "Fecha de nacimiento del niño:",
         "ev_start": "Fecha de ingreso solicitada:",
-        "ev_auto5": "Hasta cumplir 5 años",
-        "ev_end": "Fecha de término:",
+        "ev_end_slider": "📅 Fecha de término tentativa (mueve el punto para probar disponibilidad):",
+        "ev_end_warn": "La fecha de ingreso es igual o posterior al egreso natural (5 años).",
         "ev_age_label": "Edad al ingresar:",
         "months": "meses",
         "ev_date_err": "La fecha de término debe ser igual o posterior a la fecha de ingreso.",
@@ -202,7 +202,7 @@ T = {
         "ev_all_windows": "Ver todas las ventanas disponibles dentro del rango",
         "col_avail_from": "Disponible desde",
         "col_duration": "Duración (días)",
-        "ev_no_windows": "No se encontraron ventanas continuas de al menos 15 días dentro del rango solicitado. Prueba extendiendo la fecha de término o revisando la pestaña **Línea de Tiempo de Cupos**.",
+        "ev_no_windows": "No se encontraron ventanas continuas de al menos 15 días dentro del rango solicitado. Prueba moviendo la fecha de término o revisando la pestaña **Línea de Tiempo de Cupos**.",
         "email_header": "✉️ Correo sugerido para responder a la familia",
         "email_lang_label": "Idioma del correo:",
         "tl_start": "Iniciar proyección desde:",
@@ -330,11 +330,11 @@ T = {
         "req_raw_data": "View all original form responses",
         "req_note_session": "Note: In link read-only mode (Option 1), status updates persist during your current session.",
         "ev_title": "Quick Admission Evaluator",
-        "ev_caption": "Enter the child's details to immediately see if you can accept the request or which alternative dates to offer.",
+        "ev_caption": "Enter the child's details and drag the tentative end date slider to test availability in real time.",
         "ev_dob": "Child's date of birth:",
         "ev_start": "Requested start date:",
-        "ev_auto5": "Until turning 5 years old",
-        "ev_end": "End date:",
+        "ev_end_slider": "📅 Tentative end date (drag to test availability):",
+        "ev_end_warn": "Start date is on or after natural graduation (age 5).",
         "ev_age_label": "Age at start:",
         "months": "months",
         "ev_date_err": "End date must be on or after the start date.",
@@ -362,7 +362,7 @@ T = {
         "ev_all_windows": "View all open windows within the requested range",
         "col_avail_from": "Available from",
         "col_duration": "Duration (days)",
-        "ev_no_windows": "No continuous windows of at least 15 days were found within this range. Try extending the end date or checking the **Availability Timeline** tab.",
+        "ev_no_windows": "No continuous windows of at least 15 days were found within this range. Try adjusting the end date slider or checking the **Availability Timeline** tab.",
         "email_header": "✉️ Suggested email reply for the family",
         "email_lang_label": "Email language:",
         "tl_start": "Start projection from:",
@@ -855,7 +855,6 @@ with tab_inbox:
             cargar_google_sheet_csv.clear()
             st.rerun()
 
-    # Carga directa desde Google Sheets (sin solicitudes ficticias)
     df_form_raw = pd.DataFrame()
     try:
         df_form_raw = cargar_google_sheet_csv(st.session_state.sheet_url)
@@ -1039,7 +1038,7 @@ with tab_inbox:
             if f_nac_init is None or f_ing_init is None:
                 st.warning(T[lang]["req_missing_dates"])
 
-            dc1, dc2, dc3 = st.columns(3)
+            dc1, dc2, dc3 = st.columns([1.2, 1.2, 1.4])
             with dc1:
                 s_fnac = st.date_input(
                     T[lang]["ev_dob"],
@@ -1054,11 +1053,29 @@ with tab_inbox:
                     key=f"s_fing_{sol_id}"
                 )
             with dc3:
-                s_fterm_def = sol["_fterm"] if sol["_fterm"] is not None else sumar_5_anos(s_fnac)
-                s_fterm = st.date_input(
-                    T[lang]["ev_end"],
-                    value=max(s_fterm_def, s_fing),
-                    key=f"s_fterm_{sol_id}"
+                st.write("")
+                st.write("")
+                edad_s = calcular_edad_meses(s_fnac, s_fing)
+                grp_s = nombre_grupo(grupo_key_por_edad(s_fnac, s_fing), lang)
+                st.info(f"{T[lang]['ev_age_label']} **{edad_s} {T[lang]['months']}** ({grp_s})")
+
+            # Punto móvil para fecha de término tentativa
+            max_term_s = sumar_5_anos(s_fnac)
+            min_term_s = s_fing + timedelta(days=1)
+
+            if max_term_s <= min_term_s:
+                s_fterm = s_fing
+                st.warning(T[lang]["ev_end_warn"])
+            else:
+                def_term_s = sol["_fterm"] if sol["_fterm"] is not None else max_term_s
+                def_term_s = max(min_term_s, min(def_term_s, max_term_s))
+                s_fterm = st.slider(
+                    T[lang]["ev_end_slider"],
+                    min_value=min_term_s,
+                    max_value=max_term_s,
+                    value=def_term_s,
+                    format="MM/DD/YYYY" if lang == "EN" else "DD/MM/YYYY",
+                    key=f"s_fterm_slider_{sol_id}"
                 )
 
             if s_fterm < s_fing:
@@ -1163,23 +1180,36 @@ with tab_eval:
     st.subheader(T[lang]["ev_title"])
     st.caption(T[lang]["ev_caption"])
 
-    c1, c2, c3, c4 = st.columns([1.2, 1.2, 1.2, 1.2])
+    c1, c2, c3 = st.columns([1.2, 1.2, 1.6])
     with c1:
         ev_fnac = st.date_input(T[lang]["ev_dob"], value=date.today() - timedelta(days=450), min_value=date(2018, 1, 1), key="ev_fnac")
     with c2:
         ev_fing = st.date_input(T[lang]["ev_start"], value=date.today() + timedelta(days=15), key="ev_fing")
     with c3:
-        ev_auto5 = st.checkbox(T[lang]["ev_auto5"], value=False, key="ev_auto5")
-        ev_fterm_default = sumar_5_anos(ev_fnac) if ev_auto5 else (date.today() + timedelta(days=270))
-        ev_fterm = st.date_input(T[lang]["ev_end"], value=ev_fterm_default, disabled=ev_auto5, key="ev_fterm")
-        if ev_auto5:
-            ev_fterm = sumar_5_anos(ev_fnac)
-    with c4:
         st.write("")
         st.write("")
         edad_ing = calcular_edad_meses(ev_fnac, ev_fing)
         grp_ing = nombre_grupo(grupo_key_por_edad(ev_fnac, ev_fing), lang)
-        st.info(f"{T[lang]['ev_age_label']}\n**{edad_ing} {T[lang]['months']}** ({grp_ing})")
+        st.info(f"{T[lang]['ev_age_label']} **{edad_ing} {T[lang]['months']}** ({grp_ing})")
+
+    # Punto móvil para fecha de término tentativa
+    max_term_ev = sumar_5_anos(ev_fnac)
+    min_term_ev = ev_fing + timedelta(days=1)
+
+    if max_term_ev <= min_term_ev:
+        ev_fterm = ev_fing
+        st.warning(T[lang]["ev_end_warn"])
+    else:
+        def_term_ev = min(date.today() + timedelta(days=270), max_term_ev)
+        def_term_ev = max(min_term_ev, def_term_ev)
+        ev_fterm = st.slider(
+            T[lang]["ev_end_slider"],
+            min_value=min_term_ev,
+            max_value=max_term_ev,
+            value=def_term_ev,
+            format="MM/DD/YYYY" if lang == "EN" else "DD/MM/YYYY",
+            key="ev_fterm_slider"
+        )
 
     if ev_fterm < ev_fing:
         st.error(T[lang]["ev_date_err"])
